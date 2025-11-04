@@ -1,0 +1,182 @@
+import streamlit as st
+import math
+
+# --- 1. CONSTANTES DE DISEÑO (AISC J3.6) ---
+# Factor de Resistencia a la Tensión (phi) según AISC J3.1, LRFD
+FACTOR_RESISTENCIA_PHI = 0.75 
+
+# Esfuerzos Nominales a la Tensión (Fnt) en ksi y MPa
+# Estos valores están basados en la Tabla J3.2 de AISC 360-16
+FNT_US = {
+    'A325': 90.0,  # ksi
+    'A490': 113.0  # ksi
+}
+
+FNT_SI = {
+    'A325': 620.0, # MPa (N/mm^2)
+    'A490': 779.0  # MPa (N/mm^2)
+}
+
+# --- 2. FUNCIÓN DE CÁLCULO ---
+# La función de cálculo retorna una tupla con (resistencia_diseno, Fnt_usado, Fnt_unidad, unidad_resultado)
+def calcular_resistencia_tension_aisc(tipo_acero: str, area_nominal: float, unidades: str) -> tuple[float, float, str, str]:
+    """
+    Calcula la resistencia de diseño a la tensión (phi * Rn) de un tornillo según AISC LRFD.
+
+    Args:
+        tipo_acero: Tipo de tornillo ('A325' o 'A490').
+        area_nominal: Área nominal del tornillo (in^2 o mm^2).
+        unidades: Sistema de unidades ('US' para kips/in o 'SI' para kN/mm).
+
+    Returns:
+        Tupla: (resistencia_diseno, Fnt_usado, Fnt_unidad, unidad_resultado)
+    """
+    
+    tipo_acero = tipo_acero.upper()
+    
+    if unidades.upper() == 'US':
+        Fnt = FNT_US.get(tipo_acero)
+        if Fnt is None:
+            raise ValueError(f"Tipo de acero {tipo_acero} no válido en unidades US.")
+            
+        # Resistencia nominal Rn = Fnt * Ab (kips)
+        Rn = Fnt * area_nominal
+        Fnt_unidad = "ksi"
+        unidad_resultado = "kips"
+        
+    elif unidades.upper() == 'SI':
+        Fnt_mpa = FNT_SI.get(tipo_acero)
+        if Fnt_mpa is None:
+            raise ValueError(f"Tipo de acero {tipo_acero} no válido en unidades SI.")
+            
+        # Fnt está en MPa (N/mm^2). Rn_N está en Newtons.
+        Rn_N = Fnt_mpa * area_nominal
+        # Convertir a kN (1 kN = 1000 N)
+        Rn = Rn_N / 1000.0
+        Fnt = Fnt_mpa
+        Fnt_unidad = "MPa"
+        unidad_resultado = "kN"
+        
+    else:
+        raise ValueError("Unidades no válidas. Use 'US' o 'SI'.")
+    
+    # Resistencia de diseño (phi * Rn)
+    resistencia_diseno = FACTOR_RESISTENCIA_PHI * Rn
+    
+    return resistencia_diseno, Fnt, Fnt_unidad, unidad_resultado
+
+# --- 3. INTERFAZ DE USUARIO (STREAMLIT APP) ---
+def app():
+    st.set_page_config(
+        page_title="Cálculo LRFD Tensión Tornillos - AISC",
+        layout="centered",
+        initial_sidebar_state="expanded"
+    )
+
+    # Estilos CSS para mejorar la estética
+    st.markdown("""
+        <style>
+        .stButton>button {
+            background-color: #3B82F6;
+            color: white;
+            font-weight: bold;
+            border-radius: 8px;
+            padding: 10px 20px;
+            border: none;
+            transition: background-color 0.3s;
+        }
+        .stButton>button:hover {
+            background-color: #2563EB;
+        }
+        .stSuccess {
+            background-color: #ECFDF5;
+            color: #065F46;
+            border-left: 5px solid #10B981;
+            padding: 15px;
+            border-radius: 8px;
+        }
+        </style>
+    """, unsafe_allow_html=True)
+    
+    st.title("🔩 Cálculo LRFD de Resistencia a la Tensión de Tornillos (AISC)")
+    st.markdown("Herramienta para determinar la resistencia de diseño $\\phi R_n$ de tornillos de alta resistencia según el método LRFD (Load and Resistance Factor Design).")
+
+    # --- ENTRADAS DE USUARIO ---
+    st.header("1. Definición de la Conexión")
+
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        tipo_acero = st.selectbox(
+            "Tipo de Acero del Tornillo (ASTM)",
+            ('A325', 'A490'),
+            help="Selecciona el grado de acero, que define el esfuerzo nominal a la tensión ($F_{nt}$)."
+        )
+        
+    with col2:
+        unidades = st.selectbox(
+            "Sistema de Unidades",
+            ('US (kips, in)', 'SI (kN, mm)'),
+            index=0,
+            format_func=lambda x: x.split(' ')[0] # Muestra solo el código de la unidad (US o SI)
+        )
+        # Extrae solo el código de unidad ('US' o 'SI')
+        unidad_code = unidades.split(' ')[0] 
+        
+    # Etiqueta dinámica para el área
+    area_unit_label = "in²" if unidad_code == 'US' else "mm²"
+    area_help_text = "Ingresa el área nominal del vástago del tornillo ($A_b$). Por defecto, es el área del tornillo de 3/4 pulgada (US) o M20 (SI)."
+    
+    # Valores de ejemplo para el área
+    default_area = 0.442 if unidad_code == 'US' else 314.0 # 3/4" Ab = 0.442 in^2; M20 Ab approx 314 mm^2
+
+    area_nominal = st.number_input(
+        f"Área Nominal del Tornillo ($A_b$) en {area_unit_label}",
+        min_value=0.01,
+        value=default_area,
+        step=0.1,
+        format="%.3f",
+        help=area_help_text
+    )
+
+    st.markdown("---")
+    
+    # --- BOTÓN DE CÁLCULO ---
+    if st.button("Calcular Resistencia 🚀"):
+        try:
+            # Ejecutar el cálculo
+            resistencia_diseno, Fnt_valor, Fnt_unidad, unidad_resultado = \
+                calcular_resistencia_tension_aisc(tipo_acero, area_nominal, unidad_code)
+            
+            # Formatear el resultado
+            resistencia_formateada = f"{resistencia_diseno:,.2f}"
+            
+            st.header("2. Resultado de Diseño (LRFD)")
+
+            # Mostrar resultado en un bloque destacado
+            st.success(f"""
+            ### Resistencia de Diseño $\\phi R_n$
+            ## {resistencia_formateada} {unidad_resultado}
+            """)
+            
+            # Mostrar detalles del cálculo
+            st.info(f"""
+            **Criterio de Falla:** Falla por fractura a la tensión del tornillo.
+            
+            **Fórmula (AISC J3.6):** $\\phi R_n = \\phi \\cdot F_{nt} \\cdot A_b$
+            
+            **Valores Utilizados:**
+            * Factor de Resistencia ($\phi$): **{FACTOR_RESISTENCIA_PHI}** (Según AISC J3.1)
+            * Esfuerzo Nominal a la Tensión ($F_{nt}$): **{Fnt_valor:.1f} {Fnt_unidad}** (Para tornillo {tipo_acero})
+            * Área Nominal ($A_b$): **{area_nominal} {area_unit_label}**
+            
+            """)
+
+        except ValueError as e:
+            st.error(f"Error en la entrada: {e}")
+        except Exception as e:
+            st.error(f"Ocurrió un error inesperado durante el cálculo: {e}")
+
+# Ejecutar la aplicación
+if __name__ == "__main__":
+    app()
